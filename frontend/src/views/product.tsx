@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useParams } from '../lib/router';
 import Header from '../components/Header';
 import { IconChevronLeft, IconChevronRight, IconHeart, IconMinus, IconPlay, IconPlus, IconX } from '../components/Icons';
@@ -31,6 +31,10 @@ export const ProductDetailPage = ({ initialProduct, initialSlug }: ProductDetail
     const [activeImage, setActiveImage] = useState(0);
     const [isZoomed, setIsZoomed] = useState(false);
     const [isLightboxOpen, setIsLightboxOpen] = useState(false);
+    const [showArrows, setShowArrows] = useState(true);
+    const arrowTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const touchStartXRef = useRef<number | null>(null);
+    const touchStartYRef = useRef<number | null>(null);
     const [quantity, setQuantity] = useState(1);
     const [loading, setLoading] = useState(!hasInitialProduct);
     const [error, setError] = useState('');
@@ -39,6 +43,54 @@ export const ProductDetailPage = ({ initialProduct, initialSlug }: ProductDetail
     const [unplayableVideoIds, setUnplayableVideoIds] = useState<string[]>([]);
     const [requestedVideoId, setRequestedVideoId] = useState<string | null>(null);
     const galleryLengthRef = useRef(1);
+
+    const triggerArrows = useCallback(() => {
+        setShowArrows(true);
+        if (arrowTimerRef.current) {
+            clearTimeout(arrowTimerRef.current);
+        }
+        arrowTimerRef.current = setTimeout(() => {
+            setShowArrows(false);
+        }, 1000);
+    }, []);
+
+    const handleTouchStart = (e: React.TouchEvent) => {
+        if (e.touches.length > 0) {
+            touchStartXRef.current = e.touches[0].clientX;
+            touchStartYRef.current = e.touches[0].clientY;
+            triggerArrows();
+        }
+    };
+
+    const handleTouchMove = (e: React.TouchEvent) => {
+        if (touchStartXRef.current !== null && touchStartYRef.current !== null && e.touches.length > 0) {
+            const deltaX = Math.abs(e.touches[0].clientX - touchStartXRef.current);
+            const deltaY = Math.abs(e.touches[0].clientY - touchStartYRef.current);
+            if (deltaX > deltaY) {
+                triggerArrows();
+            }
+        }
+    };
+
+    const handleTouchEnd = (e: React.TouchEvent) => {
+        if (touchStartXRef.current === null || touchStartYRef.current === null || e.changedTouches.length === 0) return;
+        const deltaX = e.changedTouches[0].clientX - touchStartXRef.current;
+        const deltaY = e.changedTouches[0].clientY - touchStartYRef.current;
+        touchStartXRef.current = null;
+        touchStartYRef.current = null;
+
+        const count = galleryLengthRef.current || 1;
+        if (Math.abs(deltaX) > 35 && Math.abs(deltaX) > Math.abs(deltaY)) {
+            if (deltaX < 0) {
+                setActiveImage((curr) => (curr + 1) % count);
+            } else {
+                setActiveImage((curr) => (curr - 1 + count) % count);
+            }
+            triggerArrows();
+        } else if (deltaY > 70 && Math.abs(deltaY) > Math.abs(deltaX)) {
+            setIsLightboxOpen(false);
+        }
+    };
 
     useEffect(() => {
         if (initialProduct && initialSlug === productId) {
@@ -65,15 +117,22 @@ export const ProductDetailPage = ({ initialProduct, initialSlug }: ProductDetail
 
     useEffect(() => {
         if (!isLightboxOpen) return;
+        triggerArrows();
         const handleKeyDown = (e: KeyboardEvent) => {
             const count = galleryLengthRef.current || 1;
             if (e.key === 'Escape') setIsLightboxOpen(false);
-            if (e.key === 'ArrowRight') setActiveImage((curr) => (curr + 1) % count);
-            if (e.key === 'ArrowLeft') setActiveImage((curr) => (curr - 1 + count) % count);
+            if (e.key === 'ArrowRight') {
+                setActiveImage((curr) => (curr + 1) % count);
+                triggerArrows();
+            }
+            if (e.key === 'ArrowLeft') {
+                setActiveImage((curr) => (curr - 1 + count) % count);
+                triggerArrows();
+            }
         };
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [isLightboxOpen]);
+    }, [isLightboxOpen, triggerArrows]);
 
     if (loading) {
         return (
@@ -454,17 +513,21 @@ export const ProductDetailPage = ({ initialProduct, initialSlug }: ProductDetail
                 </section>
             </main>
 
-            {/* Full-Screen Separate Big Lightbox Modal */}
+            {/* Full-Screen Lightbox Modal */}
             {isLightboxOpen && (
                 <div
-                    className="fixed inset-0 z-50 flex flex-col items-center justify-between bg-[#fcfbf9]/98 p-4 sm:p-8 backdrop-blur-3xl animate-fadeIn"
+                    className="fixed inset-0 z-50 flex flex-col items-center justify-between bg-[#fcfbf9]/98 p-1 sm:p-8 backdrop-blur-3xl animate-fadeIn touch-manipulation select-none"
                     role="dialog"
                     aria-modal="true"
                     aria-label="Enlarged product image view"
                     onClick={() => setIsLightboxOpen(false)}
+                    onTouchStart={handleTouchStart}
+                    onTouchMove={handleTouchMove}
+                    onTouchEnd={handleTouchEnd}
+                    onMouseMove={triggerArrows}
                 >
-                    {/* Top Control Bar */}
-                    <div className="flex w-full max-w-6xl items-center justify-between z-10" onClick={(e) => e.stopPropagation()}>
+                    {/* Top Control Bar - hidden on mobile / phone to show picture only */}
+                    <div className="hidden sm:flex w-full max-w-6xl items-center justify-between z-10" onClick={(e) => e.stopPropagation()}>
                         <div className="text-left">
                             <p className="text-xs uppercase tracking-widest text-gold-600 font-bold">{product.name}</p>
                             <p className="text-xs text-cream/70 font-mono">Image {activeImage + 1} of {gallery.length}</p>
@@ -478,12 +541,27 @@ export const ProductDetailPage = ({ initialProduct, initialSlug }: ProductDetail
                         </button>
                     </div>
 
-                    {/* Center Big Image Stage */}
-                    <div className="relative flex flex-1 items-center justify-center w-full max-w-6xl my-4" onClick={(e) => e.stopPropagation()}>
+                    {/* Center Big Image Stage - fills mobile screen */}
+                    <div
+                        className="relative flex flex-1 items-center justify-center w-full max-w-6xl my-auto p-1 sm:p-4"
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            triggerArrows();
+                        }}
+                    >
+                        {/* Scroll Arrow - Left (shows for 1 sec then fades) */}
                         {gallery.length > 1 && (
                             <button
-                                onClick={() => setActiveImage((curr) => (curr - 1 + gallery.length) % gallery.length)}
-                                className="glass-pill absolute left-2 sm:left-4 z-20 grid size-12 sm:size-14 place-items-center rounded-full text-gold-700 hover:text-gold-900 hover:border-gold-500 transition shadow-lg"
+                                onClick={(e) => {
+                                    e.stopPropagation();
+                                    setActiveImage((curr) => (curr - 1 + gallery.length) % gallery.length);
+                                    triggerArrows();
+                                }}
+                                className={`glass-pill absolute left-2 sm:left-6 z-20 grid size-11 sm:size-14 place-items-center rounded-full text-gold-700 hover:text-gold-900 hover:border-gold-500 shadow-2xl transition-all duration-300 ${
+                                    showArrows
+                                        ? 'opacity-100 scale-100 pointer-events-auto'
+                                        : 'opacity-0 scale-95 pointer-events-none sm:opacity-50 sm:hover:opacity-100 sm:pointer-events-auto'
+                                }`}
                                 aria-label="Previous image"
                             >
                                 <IconChevronLeft size={24} />
@@ -494,21 +572,31 @@ export const ProductDetailPage = ({ initialProduct, initialSlug }: ProductDetail
                             <video
                                 controls
                                 autoPlay
-                                className="max-h-[75vh] max-w-[85vw] rounded-2xl object-contain shadow-2xl bg-black"
+                                className="max-h-[88vh] sm:max-h-[75vh] max-w-[95vw] sm:max-w-[85vw] rounded-2xl object-contain shadow-2xl bg-black"
                                 src={activeMedia.url}
                             />
                         ) : (
                             <img
                                 src={activeMedia.url || fallbackImage}
                                 alt={activeMedia.altText || product.name}
-                                className="max-h-[78vh] max-w-[88vw] object-contain drop-shadow-[0_20px_45px_rgba(35,30,24,0.12)] rounded-2xl transition-transform duration-300"
+                                className="max-h-[90vh] sm:max-h-[78vh] max-w-[96vw] sm:max-w-[88vw] object-contain drop-shadow-[0_20px_45px_rgba(35,30,24,0.12)] rounded-2xl transition-transform duration-300 select-none"
+                                draggable={false}
                             />
                         )}
 
+                        {/* Scroll Arrow - Right (shows for 1 sec then fades) */}
                         {gallery.length > 1 && (
                             <button
-                                onClick={() => setActiveImage((curr) => (curr + 1) % gallery.length)}
-                                className="glass-pill absolute right-2 sm:right-4 z-20 grid size-12 sm:size-14 place-items-center rounded-full text-gold-700 hover:text-gold-900 hover:border-gold-500 transition shadow-lg"
+                                onClick={(e) => {
+                                    e.stopPropagation();
+                                    setActiveImage((curr) => (curr + 1) % gallery.length);
+                                    triggerArrows();
+                                }}
+                                className={`glass-pill absolute right-2 sm:right-6 z-20 grid size-11 sm:size-14 place-items-center rounded-full text-gold-700 hover:text-gold-900 hover:border-gold-500 shadow-2xl transition-all duration-300 ${
+                                    showArrows
+                                        ? 'opacity-100 scale-100 pointer-events-auto'
+                                        : 'opacity-0 scale-95 pointer-events-none sm:opacity-50 sm:hover:opacity-100 sm:pointer-events-auto'
+                                }`}
                                 aria-label="Next image"
                             >
                                 <IconChevronRight size={24} />
@@ -516,13 +604,16 @@ export const ProductDetailPage = ({ initialProduct, initialSlug }: ProductDetail
                         )}
                     </div>
 
-                    {/* Bottom Thumbnail Strip */}
+                    {/* Bottom Thumbnail Strip - hidden on mobile / phone to show picture only */}
                     {gallery.length > 1 && (
-                        <div className="flex gap-2.5 overflow-x-auto p-2 glass-pill rounded-2xl max-w-full z-10 shadow-md bg-white/90 border border-stone-200/80" onClick={(e) => e.stopPropagation()}>
+                        <div className="hidden sm:flex gap-2.5 overflow-x-auto p-2 glass-pill rounded-2xl max-w-full z-10 shadow-md bg-white/90 border border-stone-200/80" onClick={(e) => e.stopPropagation()}>
                             {gallery.map((item, idx) => (
                                 <button
                                     key={item.id}
-                                    onClick={() => setActiveImage(idx)}
+                                    onClick={() => {
+                                        setActiveImage(idx);
+                                        triggerArrows();
+                                    }}
                                     className={`size-14 sm:size-16 shrink-0 overflow-hidden rounded-xl border p-1 transition ${
                                         activeImage === idx
                                             ? 'border-gold-500 bg-gold-500/15 shadow-sm'
