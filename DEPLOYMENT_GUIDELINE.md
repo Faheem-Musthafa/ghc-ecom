@@ -259,9 +259,12 @@ Post-deployment: node_modules/.bin/prisma migrate deploy
 Migrations must stay backwards compatible with the previous release, because the
 new container is already serving traffic when they run.
 
-**Healthcheck**: HTTP `GET http://localhost:3001/api/v1/ready`, expected 200,
-interval 10 s, timeout 5 s, 10 retries, start period 30 s. Rolling updates keep the
-old container serving until the new one is healthy.
+**Healthcheck**: HTTP `GET http://127.0.0.1:3001/api/v1/ready`, expected 200,
+interval 10 s, timeout 5 s, 10 retries, start period 30 s. Use `127.0.0.1`, not
+`localhost`: the API binds IPv4 `0.0.0.0`, and `wget localhost` inside the Alpine
+image resolves to `::1`, so the check fails with "connection refused" and Coolify
+rolls the deployment back. Rolling updates keep the old container serving until the
+new one is healthy.
 
 ### 4.5 Domain
 
