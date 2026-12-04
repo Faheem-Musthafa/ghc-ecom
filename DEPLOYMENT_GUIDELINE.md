@@ -3,7 +3,7 @@
 This guide deploys:
 
 - React/Vite frontend to Vercel;
-- NestJS backend to Railway (recommended) or Render;
+- NestJS backend to self-hosted Coolify (`coolify.appfyniti.com`);
 - PostgreSQL, Auth, and Storage to Supabase;
 - Redis for BullMQ jobs and scheduled processing;
 - HDFC SmartGateway and SMTP as external providers.
@@ -14,14 +14,14 @@ Use one registrable domain with separate HTTPS subdomains:
 
 ```text
 https://shop.example.com  -> Vercel frontend
-https://api.example.com   -> Railway or Render backend
+https://api.example.com   -> Coolify backend (Traefik)
                             -> Supabase PostgreSQL/Auth/Storage
                             -> private Redis
 ```
 
 This project uses `Secure`, `HttpOnly`, `SameSite=Lax` cookies. Custom subdomains
 under the same site allow cookie authentication to work without weakening cookie
-security. Unrelated `vercel.app` and `railway.app`/`onrender.com` domains are
+security. Unrelated `vercel.app` and Coolify `sslip.io` domains are
 cross-site; use the Vercel proxy described later if custom domains are not available.
 
 ## 2. Pre-deployment checks
@@ -66,7 +66,7 @@ The service-role/secret key must exist only in the backend environment.
 
 ### 3.2 Select database connections
 
-For a persistent Railway or Render container:
+For a persistent container (Coolify):
 
 - use the direct port `5432` connection when the host supports IPv6;
 - use Supavisor session mode on port `5432` for IPv4-only hosting;
@@ -151,68 +151,66 @@ All later role assignments should use the authenticated admin API.
 - Confirm public/private storage bucket behavior.
 - Test signup, confirmation, login, refresh, logout, and password recovery.
 
-## 4. Deploy the backend to Railway
+## 4. Deploy the backend to Coolify
 
-Railway is the preferred backend target for this repository.
+The backend runs on the self-hosted Coolify instance at `https://coolify.appfyniti.com`
+(project **GHC Ecom**, environment **production**). The server is a Contabo VPS
+in India, close to the Supabase `ap-south-1` (Mumbai) database. Railway was the
+previous host. Its service no longer exists.
 
-### 4.1 Create the service
+### 4.1 Application
 
-1. Push the repository to GitHub.
-2. In Railway, create an empty project.
-3. Add a service from the GitHub repository.
-4. Set the service root directory to `/backend`.
-5. Railway should detect `/backend/Dockerfile`.
-6. Set the production branch to `main`.
+Resource `ghc-backend`, created as a **Public Git Repository**:
 
-### 4.2 Add Redis
+```text
+Repository:                https://github.com/Faheem-Musthafa/ghc-ecom
+Branch:                    main
+Build pack:                Dockerfile
+Base directory:            /backend
+Dockerfile location:       /Dockerfile        (resolves to backend/Dockerfile)
+Docker build stage target: production
+Port:                      3001
+```
 
-Add a Redis service to the same Railway project. Use its private generated
-`REDIS_URL`. Do not create a public Redis endpoint.
+### 4.2 Redis
 
-### 4.2a Keep the API, Redis and the database in one region
+Resource `ghc-redis` (Redis 8) is in the same project, private, with this custom
+configuration so BullMQ jobs are persisted and never evicted:
 
-The database is Supabase `ap-south-1` (Mumbai). Every API request makes one or
-more database round trips, so the API must run close to it: `backend/railway.toml`
-pins the backend service to Railway's Singapore region
-(`asia-southeast1-eqsg3a`) through `multiRegionConfig`. A repository file cannot
-move other services, so in the Railway dashboard set the Redis service's region
-to the same Singapore region. API and Redis in different regions makes every
-cache read cross that distance.
+```text
+appendonly yes
+maxmemory-policy noeviction
+```
 
-The Vercel frontend runs its server functions in Mumbai (`bom1`, set in
-`frontend/vercel.json`), next to the customers and the database.
+Use its **internal** URL (`redis://default:…@<redis-uuid>:6379/0`) as `REDIS_URL`.
+Do not enable public access.
 
-### 4.3 Add backend variables
+### 4.3 Backend variables
 
-Copy every required variable from `backend/.env.example` into Railway Variables.
-Core production values:
+Set the variables in **Environment Variables**. Untick **Buildtime** for every one:
+the image build needs none of them, so secrets stay out of the build. Core
+production values:
 
 ```env
 NODE_ENV=production
 HOST=0.0.0.0
 PORT=3001
 
-FRONTEND_ORIGIN=https://shop.example.com
-# Optional: additional exact credentialed CORS origins, comma-separated.
-FRONTEND_ORIGINS=https://admin.example.com
-# Set true only for deliberate local-browser access to the production API.
+FRONTEND_ORIGIN=https://www.glockery.com
+# The browser only reaches the API through the storefront's /api rewrite.
+API_PUBLIC_URL=https://www.glockery.com
 ALLOW_LOCALHOST_CORS_IN_PRODUCTION=false
-API_PUBLIC_URL=https://api.example.com
 
 CSRF_SECRET=PASTE_A_SECURE_RANDOM_VALUE
 SESSION_REFRESH_TTL_SECONDS=2592000
 
-# Proxies in front of the API. With NEXT_PUBLIC_API_URL=/api/v1 (the default) the
-# browser goes Vercel /api rewrite -> Railway edge -> API, which is 2; with 1 the rate
-# limiter keys every shopper on Vercel's address and they all share one limit. Use 1
-# only if the browser calls the Railway domain directly. Confirm in the logs that
-# req.ip is the shopper's address after a change.
+# Browser -> Vercel /api rewrite -> Coolify Traefik -> API.
 TRUST_PROXY_HOPS=2
 ENABLE_SWAGGER=false
 
 DATABASE_URL=YOUR_SUPABASE_RUNTIME_CONNECTION
 DIRECT_URL=YOUR_SUPABASE_MIGRATION_CONNECTION
-REDIS_URL=YOUR_PRIVATE_RAILWAY_REDIS_URL
+REDIS_URL=YOUR_COOLIFY_REDIS_INTERNAL_URL
 
 SUPABASE_URL=https://PROJECT_REF.supabase.co
 SUPABASE_ANON_KEY=YOUR_ANON_OR_PUBLISHABLE_KEY
@@ -220,6 +218,8 @@ SUPABASE_SERVICE_ROLE_KEY=YOUR_SERVICE_ROLE_OR_SECRET_KEY
 
 HDFC_ENABLED=true
 HDFC_BASE_URL=https://smartgateway.hdfcuat.bank.in
+# Required while HDFC_BASE_URL is the UAT sandbox; remove when going live.
+ALLOW_TEST_PAYMENTS_IN_PRODUCTION=true
 HDFC_MERCHANT_ID=REPLACE
 HDFC_API_KEY=REPLACE
 HDFC_PAYMENT_PAGE_CLIENT_ID=hdfcmaster
@@ -246,37 +246,51 @@ in Resend before production testing. Hosted Supabase signup and password-recover
 use the branded sources in `supabase/templates/`; follow that folder's README to install
 them in **Authentication → Email Templates**.
 
-### 4.4 Configure deployment
+### 4.4 Migrations and health check
 
-In Railway **Settings -> Deploy**, configure:
-
-```text
-Pre-deploy command: npx prisma migrate deploy
-Healthcheck path:   /api/v1/ready
-Healthcheck timeout: 300 seconds
-Restart policy:     Always
-```
-
-The pre-deploy command must finish successfully before Railway promotes the new
-deployment.
-
-### 4.5 Add backend domain
-
-In **Settings -> Networking -> Custom Domain**, add:
+Coolify's **pre-deployment** command runs inside the *old* container and is skipped
+on the first deployment, so it cannot apply this release's migrations. Use the
+**post-deployment** command instead:
 
 ```text
-api.example.com
+Post-deployment: node_modules/.bin/prisma migrate deploy
 ```
 
-Add Railway's CNAME and TXT verification records to the DNS provider. Wait for TLS
-and domain verification, then check:
+Migrations must stay backwards compatible with the previous release, because the
+new container is already serving traffic when they run.
+
+**Healthcheck**: HTTP `GET http://localhost:3001/api/v1/ready`, expected 200,
+interval 10 s, timeout 5 s, 10 retries, start period 30 s. Rolling updates keep the
+old container serving until the new one is healthy.
+
+### 4.5 Domain
+
+The API is served at Coolify's generated domain:
+
+```text
+https://wynlhknhwlfgaiz3rdudz5oh.13.140.75.204.sslip.io
+```
+
+Traefik issues the Let's Encrypt certificate. sslip.io certificates can hit Let's
+Encrypt rate limits, so for a long-lived setup add a real hostname (for example
+`api.glockery.com` with an `A` record to `13.140.75.204`) under **Domains**, then
+update `BACKEND_ORIGIN` in Vercel. Check:
 
 ```bash
-curl -fsS https://api.example.com/api/v1/health
-curl -fsS https://api.example.com/api/v1/ready
+curl -fsS https://YOUR_API_DOMAIN/api/v1/health
+curl -fsS https://YOUR_API_DOMAIN/api/v1/ready
 ```
 
-## 5. Render backend alternative
+### 4.6 Auto deploy
+
+**Advanced → Auto deploy** is set to *Deploy on push (webhooks)*. The repository
+is not behind the Coolify GitHub App, so a manual GitHub webhook drives deployments:
+**Webhooks → Manual Git webhooks → GitHub** holds the secret, and the repository has
+a `push` webhook to that URL with the same secret. Every push to `main` triggers a
+deployment: Coolify offers no watch paths for public-repository apps, but the build
+context is only `/backend`, so frontend-only pushes rebuild from the Docker cache.
+
+## 5. Render backend alternative (not in use)
 
 If using Render:
 
@@ -338,7 +352,7 @@ Create `frontend/vercel.json` before deployment:
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "https://YOUR-BACKEND.up.railway.app/api/:path*"
+      "destination": "https://YOUR-BACKEND-DOMAIN/api/:path*"
     },
     {
       "source": "/:path*",
@@ -375,8 +389,9 @@ Create `frontend/vercel.json` before deployment:
 }
 ```
 
-Replace `YOUR-BACKEND` with the Railway backend service name. The committed
-configuration already contains this repository's current Railway service URL.
+Replace `YOUR-BACKEND-DOMAIN` with the Coolify backend domain. The Next.js
+storefront performs this rewrite itself in `frontend/next.config.mjs`, from the
+`BACKEND_ORIGIN` environment variable (set it in Vercel to the Coolify domain).
 
 ### 6.4 Add frontend domain
 
@@ -389,9 +404,9 @@ shop.example.com
 Create the DNS records shown by Vercel. After verification, redeploy so the final
 production environment uses the correct `VITE_API_URL`.
 
-## 7. Railway-generated backend domain
+## 7. Generated backend domain
 
-Do not call the Railway/Render URL directly from the browser. Proxy `/api` through
+Do not call the Coolify/Render URL directly from the browser. Proxy `/api` through
 Vercel so session cookies remain first-party and the browser sees one origin.
 
 Set:
@@ -408,7 +423,7 @@ Use this rewrite in `frontend/vercel.json`:
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "https://YOUR-BACKEND.up.railway.app/api/:path*"
+      "destination": "https://YOUR-BACKEND-DOMAIN/api/:path*"
     },
     {
       "source": "/:path*",
@@ -452,8 +467,8 @@ Configure SPF, DKIM, and DMARC for the production email sender.
 
 1. Create production Supabase project.
 2. Configure Supabase database, Auth, Storage, SMTP, and backups.
-3. Create Railway/Render backend service.
-4. Add private Redis.
+3. Create the Coolify backend application.
+4. Add private Redis in the same Coolify project.
 5. Add backend environment variables.
 6. Run the Prisma pre-deploy migration.
 7. Attach and verify `api.example.com`.

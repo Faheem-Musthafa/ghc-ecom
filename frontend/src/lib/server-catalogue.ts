@@ -4,7 +4,7 @@ import { Category, PaginatedProducts, Product } from '../types';
 const apiOrigin = () => {
   const configured = process.env.API_SERVER_URL || process.env.BACKEND_ORIGIN;
   const origin = configured || (process.env.NODE_ENV === 'production'
-    ? 'https://ghc-ecom-production.up.railway.app'
+    ? 'https://wynlhknhwlfgaiz3rdudz5oh.13.140.75.204.sslip.io'
     : 'http://127.0.0.1:3001');
   const normalized = origin.replace(/\/+$/, '');
   return normalized.endsWith('/api/v1') ? normalized : `${normalized}/api/v1`;
