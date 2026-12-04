@@ -3,7 +3,7 @@ import { resolveImageOrigin } from './src/lib/security-policy.mjs';
 
 const backendOrigin = (process.env.BACKEND_ORIGIN ||
   (process.env.NODE_ENV === 'production'
-    ? 'https://ghc-ecom-production.up.railway.app'
+    ? 'https://wynlhknhwlfgaiz3rdudz5oh.13.140.75.204.sslip.io'
     : 'http://127.0.0.1:3001')).replace(/\/+$/, '');
 const imageOrigin = resolveImageOrigin(process.env);
 const isManagedPlatformBuild =
